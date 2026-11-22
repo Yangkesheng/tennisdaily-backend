@@ -19,14 +19,54 @@ type dailyCount struct {
 	Count int64  `gorm:"column:count"`
 }
 
-func (r *AdminAnalyticsRepository) dailyCounts(table string, start, end time.Time) ([]dailyCount, error) {
+func (r *AdminAnalyticsRepository) dailyCounts(table string, start, end time.Time, includeDeleted bool) ([]dailyCount, error) {
 	var rows []dailyCount
-	err := r.db.Table(table).
+	query := r.db.Table(table).
 		Select("DATE_FORMAT(created_at, '%Y-%m-%d') AS date, COUNT(*) AS count").
-		Where("created_at >= ? AND created_at < ? AND deleted_at IS NULL", start, end).
-		Group("DATE_FORMAT(created_at, '%Y-%m-%d')").
-		Scan(&rows).Error
+		Where("created_at >= ? AND created_at < ?", start, end)
+	if !includeDeleted {
+		query = query.Where("deleted_at IS NULL")
+	}
+	err := query.Group("DATE_FORMAT(created_at, '%Y-%m-%d')").Scan(&rows).Error
 	return rows, err
+}
+
+func (r *AdminAnalyticsRepository) userGrowth(start, end time.Time, days []model.AdminAnalyticsDay) (int64, int64, error) {
+	var usersAtStart int64
+	err := r.db.Table("users").
+		Where("created_at < ? AND (deleted_at IS NULL OR deleted_at >= ?)", start, start).
+		Count(&usersAtStart).Error
+	if err != nil {
+		return 0, 0, err
+	}
+	createdByDay, err := r.dailyCounts("users", start, end, true)
+	if err != nil {
+		return 0, 0, err
+	}
+	created := make(map[string]int64, len(createdByDay))
+	for _, row := range createdByDay {
+		created[row.Date] = row.Count
+	}
+	var deletedByDay []dailyCount
+	err = r.db.Table("users").
+		Select("DATE_FORMAT(deleted_at, '%Y-%m-%d') AS date, COUNT(*) AS count").
+		Where("deleted_at >= ? AND deleted_at < ?", start, end).
+		Group("DATE_FORMAT(deleted_at, '%Y-%m-%d')").
+		Scan(&deletedByDay).Error
+	if err != nil {
+		return 0, 0, err
+	}
+	deleted := make(map[string]int64, len(deletedByDay))
+	for _, row := range deletedByDay {
+		deleted[row.Date] = row.Count
+	}
+	active := usersAtStart
+	for i := range days {
+		active += created[days[i].Date] - deleted[days[i].Date]
+		days[i].NewUsers = created[days[i].Date]
+		days[i].CumulativeUsers = active
+	}
+	return usersAtStart, active, nil
 }
 
 func (r *AdminAnalyticsRepository) TotalUsers() (int64, error) {
@@ -35,7 +75,7 @@ func (r *AdminAnalyticsRepository) TotalUsers() (int64, error) {
 	return count, err
 }
 
-func (r *AdminAnalyticsRepository) Daily(start, end time.Time) ([]model.AdminAnalyticsDay, int64, error) {
+func (r *AdminAnalyticsRepository) Daily(start, end time.Time) ([]model.AdminAnalyticsDay, int64, int64, int64, error) {
 	days := make([]model.AdminAnalyticsDay, 0, int(end.Sub(start).Hours()/24))
 	index := make(map[string]int, cap(days))
 	for day := start; day.Before(end); day = day.AddDate(0, 0, 1) {
@@ -47,15 +87,14 @@ func (r *AdminAnalyticsRepository) Daily(start, end time.Time) ([]model.AdminAna
 		table string
 		set   func(*model.AdminAnalyticsDay, int64)
 	}{
-		{"users", func(d *model.AdminAnalyticsDay, n int64) { d.NewUsers = n }},
 		{"tennis_sessions", func(d *model.AdminAnalyticsDay, n int64) { d.NewSessions = n }},
 		{"racket", func(d *model.AdminAnalyticsDay, n int64) { d.NewRackets = n }},
 		{"racket_stringing_record", func(d *model.AdminAnalyticsDay, n int64) { d.NewStringingRecords = n }},
 		{"my_shoes", func(d *model.AdminAnalyticsDay, n int64) { d.NewShoes = n }},
 	} {
-		rows, err := r.dailyCounts(target.table, start, end)
+		rows, err := r.dailyCounts(target.table, start, end, false)
 		if err != nil {
-			return nil, 0, err
+			return nil, 0, 0, 0, err
 		}
 		for _, row := range rows {
 			if i, ok := index[row.Date]; ok {
@@ -63,8 +102,12 @@ func (r *AdminAnalyticsRepository) Daily(start, end time.Time) ([]model.AdminAna
 			}
 		}
 	}
+	usersAtStart, usersAtEnd, err := r.userGrowth(start, end, days)
+	if err != nil {
+		return nil, 0, 0, 0, err
+	}
 	var activeRows []dailyCount
-	err := r.db.Raw(`
+	err = r.db.Raw(`
 		SELECT DATE_FORMAT(activity.created_at, '%Y-%m-%d') AS date, COUNT(DISTINCT activity.user_id) AS count
 		FROM (
 			SELECT user_id, created_at FROM tennis_sessions WHERE created_at >= ? AND created_at < ? AND deleted_at IS NULL
@@ -77,7 +120,7 @@ func (r *AdminAnalyticsRepository) Daily(start, end time.Time) ([]model.AdminAna
 		) AS activity
 		GROUP BY DATE_FORMAT(activity.created_at, '%Y-%m-%d')`, start, end, start, end, start, end, start, end).Scan(&activeRows).Error
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, 0, 0, err
 	}
 	for _, row := range activeRows {
 		if i, ok := index[row.Date]; ok {
@@ -91,7 +134,7 @@ func (r *AdminAnalyticsRepository) Daily(start, end time.Time) ([]model.AdminAna
 		Where("activity_day.activity_date >= ? AND activity_day.activity_date < ? AND installation.user_id IS NULL", start, end).
 		Group("DATE_FORMAT(activity_day.activity_date, '%Y-%m-%d')").Scan(&anonymousRows).Error
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, 0, 0, err
 	}
 	for _, row := range anonymousRows {
 		if i, ok := index[row.Date]; ok {
@@ -104,7 +147,7 @@ func (r *AdminAnalyticsRepository) Daily(start, end time.Time) ([]model.AdminAna
 		Where("activity_day.activity_date >= ? AND activity_day.activity_date < ? AND installation.user_id IS NULL", start, end).
 		Distinct("activity_day.installation_id").Count(&anonymousTotal).Error
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, 0, 0, err
 	}
-	return days, anonymousTotal, nil
+	return days, anonymousTotal, usersAtStart, usersAtEnd, nil
 }

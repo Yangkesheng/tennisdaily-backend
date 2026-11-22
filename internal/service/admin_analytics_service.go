@@ -32,7 +32,7 @@ func (s *AdminAnalyticsService) Daily(startDate, endDate string) (*model.AdminAn
 		return nil, ErrInvalidRequest
 	}
 	end := endInclusive.AddDate(0, 0, 1)
-	days, unregisteredOpeners, err := s.repo.Daily(start, end)
+	days, unregisteredOpeners, usersAtStart, usersAtEnd, err := s.repo.Daily(start, end)
 	if err != nil {
 		return nil, err
 	}
@@ -43,6 +43,7 @@ func (s *AdminAnalyticsService) Daily(startDate, endDate string) (*model.AdminAn
 	return &model.AdminAnalyticsResponse{
 		StartDate: startDate, EndDate: endDate, TimeZone: "Asia/Shanghai",
 		GeneratedAt: time.Now().In(loc).Format("2006-01-02 15:04:05"), TotalUsers: totalUsers,
+		UsersAtStart: usersAtStart, UsersAtEnd: usersAtEnd,
 		UnregisteredOpeners: unregisteredOpeners, Days: days,
 	}, nil
 }

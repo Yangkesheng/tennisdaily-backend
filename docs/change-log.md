@@ -3336,3 +3336,9 @@
 - 数据库结构及旧接口无变化。
 - 检查：`GOCACHE=/tmp/tennisday-go-cache go test ./...` 和小程序 `npm run typecheck` 通过。
 
+## 2026-11-21 用户增长趋势图
+
+- 管理员看板新增累计有效用户折线和每日/每周注册柱状组合图，显示期初人数、期末人数和有效用户净增。90 天按周汇总，7/30 天按日展示。
+- 统计接口新增 `usersAtStart`、`usersAtEnd` 和每日 `cumulativeUsers`；新增注册按 `users.created_at` 计数，含周期内后来软删除的账号。累计有效用户按创建及软删除时间回算。
+- 无数据库结构变化。`GOCACHE=/tmp/tennisday-go-cache go test ./...` 和小程序 `npm run typecheck` 均通过；未执行 MySQL 实库联调。
+

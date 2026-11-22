@@ -9,6 +9,7 @@ type AdminAnalyticsDay struct {
 	NewShoes            int64  `json:"newShoes"`
 	ActiveUsers         int64  `json:"activeUsers"`
 	UnregisteredOpeners int64  `json:"unregisteredOpeners"`
+	CumulativeUsers     int64  `json:"cumulativeUsers"`
 }
 
 type AdminAnalyticsResponse struct {
@@ -17,6 +18,8 @@ type AdminAnalyticsResponse struct {
 	TimeZone            string              `json:"timeZone"`
 	GeneratedAt         string              `json:"generatedAt"`
 	TotalUsers          int64               `json:"totalUsers"`
+	UsersAtStart        int64               `json:"usersAtStart"`
+	UsersAtEnd          int64               `json:"usersAtEnd"`
 	UnregisteredOpeners int64               `json:"unregisteredOpeners"`
 	Days                []AdminAnalyticsDay `json:"days"`
 }
