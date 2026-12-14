@@ -31,8 +31,14 @@ func (r *AnalyticsInstallationRepository) Touch(installationID string, now time.
 
 func (r *AnalyticsInstallationRepository) Identify(installationID string, userID int64, now time.Time) error {
 	row := model.AnalyticsInstallation{InstallationID: installationID, UserID: &userID, FirstSeenAt: now, LastSeenAt: now}
-	return r.db.Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "installation_id"}},
-		DoUpdates: clause.Assignments(map[string]interface{}{"user_id": userID, "last_seen_at": now}),
-	}).Create(&row).Error
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "installation_id"}},
+			DoUpdates: clause.Assignments(map[string]interface{}{"user_id": userID, "last_seen_at": now}),
+		}).Create(&row).Error; err != nil {
+			return err
+		}
+		return tx.Exec(`INSERT INTO user_daily_activity (activity_date,user_id) VALUES (?,?)
+ON DUPLICATE KEY UPDATE user_id = user_id`, now.Format(time.DateOnly), userID).Error
+	})
 }

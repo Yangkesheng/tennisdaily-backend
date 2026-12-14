@@ -151,3 +151,22 @@ func (r *AdminAnalyticsRepository) Daily(start, end time.Time) ([]model.AdminAna
 	}
 	return days, anonymousTotal, usersAtStart, usersAtEnd, nil
 }
+
+// DailyOpeners returns the first observed date across all ranges and counts for the requested dates.
+func (r *AdminAnalyticsRepository) DailyOpeners(start, end time.Time) (string, map[string]int64, error) {
+	var first string
+	if err := r.db.Raw("SELECT COALESCE(DATE_FORMAT(MIN(activity_date), '%Y-%m-%d'), '') FROM user_daily_activity").Scan(&first).Error; err != nil {
+		return "", nil, err
+	}
+	var rows []dailyCount
+	err := r.db.Table("user_daily_activity AS a").
+		Select("DATE_FORMAT(a.activity_date, '%Y-%m-%d') AS date, COUNT(*) AS count").
+		Joins("JOIN users AS u ON u.id = a.user_id AND u.deleted_at IS NULL").
+		Where("a.activity_date >= ? AND a.activity_date < ?", start.Format(time.DateOnly), end.Format(time.DateOnly)).
+		Group("a.activity_date").Scan(&rows).Error
+	counts := make(map[string]int64, len(rows))
+	for _, row := range rows {
+		counts[row.Date] = row.Count
+	}
+	return first, counts, err
+}

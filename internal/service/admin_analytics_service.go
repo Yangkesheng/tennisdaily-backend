@@ -40,10 +40,25 @@ func (s *AdminAnalyticsService) Daily(startDate, endDate string) (*model.AdminAn
 	if err != nil {
 		return nil, err
 	}
+	first, counts, err := s.repo.DailyOpeners(start, end)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now().In(loc)
+	applyDailyOpeners(days, first, now.Format(time.DateOnly), counts)
 	return &model.AdminAnalyticsResponse{
 		StartDate: startDate, EndDate: endDate, TimeZone: "Asia/Shanghai",
-		GeneratedAt: time.Now().In(loc).Format("2006-01-02 15:04:05"), TotalUsers: totalUsers,
+		GeneratedAt: now.Format("2006-01-02 15:04:05"), TotalUsers: totalUsers,
 		UsersAtStart: usersAtStart, UsersAtEnd: usersAtEnd,
 		UnregisteredOpeners: unregisteredOpeners, Days: days,
 	}, nil
+}
+
+func applyDailyOpeners(days []model.AdminAnalyticsDay, first, today string, counts map[string]int64) {
+	for i, d := range days {
+		if first != "" && d.Date >= first && d.Date <= today {
+			count := counts[d.Date]
+			days[i].DailyActiveUsers = &count
+		}
+	}
 }

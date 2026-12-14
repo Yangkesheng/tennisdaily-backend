@@ -448,3 +448,8 @@ CALL ensure_index('racket_series', 'idx_racket_series_brand_id', 'INDEX `idx_rac
 
 DROP PROCEDURE IF EXISTS ensure_column;
 DROP PROCEDURE IF EXISTS ensure_index;
+CREATE TABLE IF NOT EXISTS user_daily_activity (
+  activity_date DATE NOT NULL,
+  user_id BIGINT NOT NULL,
+  PRIMARY KEY (activity_date, user_id)
+) ENGINE=InnoDB;

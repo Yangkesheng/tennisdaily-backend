@@ -3342,3 +3342,7 @@
 - 统计接口新增 `usersAtStart`、`usersAtEnd` 和每日 `cumulativeUsers`；新增注册按 `users.created_at` 计数，含周期内后来软删除的账号。累计有效用户按创建及软删除时间回算。
 - 无数据库结构变化。`GOCACHE=/tmp/tennisday-go-cache go test ./...` 和小程序 `npm run typecheck` 均通过；未执行 MySQL 实库联调。
 
+
+## 2026-12-14 数据看板日活
+
+更新 analytics_installation 仓储、admin_analytics 模型、仓储、服务和测试。先执行 migrations/032_user_daily_activity.sql（新库已写入 init.sql）。identify 事务内按日期和账号去重，daily 增加 dailyActiveUsers，原业务新增口径不变，无历史回填。gofmt 和 go test ./... 通过。

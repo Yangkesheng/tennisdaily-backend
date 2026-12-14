@@ -7,6 +7,7 @@ type AdminAnalyticsDay struct {
 	NewRackets          int64  `json:"newRackets"`
 	NewStringingRecords int64  `json:"newStringingRecords"`
 	NewShoes            int64  `json:"newShoes"`
+	DailyActiveUsers    *int64 `json:"dailyActiveUsers"`
 	ActiveUsers         int64  `json:"activeUsers"`
 	UnregisteredOpeners int64  `json:"unregisteredOpeners"`
 	CumulativeUsers     int64  `json:"cumulativeUsers"`
