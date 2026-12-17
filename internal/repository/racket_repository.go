@@ -536,10 +536,10 @@ func (r *RacketRepository) stringingUsageQuery(userID int64, latestStringing map
 		Where("user_id = ? AND deleted_at IS NULL AND ("+strings.Join(conditions, " OR ")+")", args...)
 }
 
-// StringingUsageSessions returns all sessions on the most recent active days, newest first.
-// A zero day limit returns the full cycle.
-func (r *RacketRepository) StringingUsageSessions(userID int64, latest model.RacketStringingRecord, dayLimit int) ([]model.TennisSession, error) {
-	records := map[int64]model.RacketStringingRecord{latest.RacketID: latest}
+// StringingUsageSessions returns sessions since the given stringing, newest first.
+// A positive day limit restricts the result to the most recent active days.
+func (r *RacketRepository) StringingUsageSessions(userID int64, since model.RacketStringingRecord, dayLimit int) ([]model.TennisSession, error) {
+	records := map[int64]model.RacketStringingRecord{since.RacketID: since}
 	query := r.stringingUsageQuery(userID, records).
 		Select("id, date, duration_minutes").
 		Order("date DESC, id DESC")
@@ -550,7 +550,7 @@ func (r *RacketRepository) StringingUsageSessions(userID int64, latest model.Rac
 			Order("DATE(date) DESC").
 			Offset(dayLimit - 1).
 			Limit(1)
-		query = query.Where("date >= COALESCE((?), ?)", oldestDay, latest.StringDate)
+		query = query.Where("date >= COALESCE((?), ?)", oldestDay, since.StringDate)
 	}
 
 	var sessions []model.TennisSession

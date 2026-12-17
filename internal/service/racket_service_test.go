@@ -6,7 +6,50 @@ import (
 	"time"
 
 	"tennisdaily-backend/internal/config"
+	"tennisdaily-backend/internal/model"
 )
+
+func TestStringingHistory(t *testing.T) {
+	start := time.Date(2026, 12, 17, 9, 0, 0, 0, mustShanghaiLocation(t))
+	change := start.Add(6 * time.Hour)
+	records := []model.RacketStringingRecord{
+		{ID: 4, StringDate: change},
+		{ID: 3, StringDate: change},
+		{ID: 2, StringDate: start.Add(time.Hour)},
+		{ID: 1, StringDate: start},
+	}
+	sessions := []model.TennisSession{
+		{ID: 5, Date: change.Add(time.Hour), DurationMinutes: 75},
+		{ID: 4, Date: change, DurationMinutes: 30},
+		{ID: 3, Date: change.Add(-time.Minute), DurationMinutes: 90},
+		{ID: 2, Date: start, DurationMinutes: 60},
+		{ID: 1, Date: start.Add(-time.Minute), DurationMinutes: 120},
+	}
+
+	history, current := stringingHistory(records, sessions)
+	if len(history) != len(records) {
+		t.Fatalf("got %d records, want %d", len(history), len(records))
+	}
+	for i, want := range []int{105, 0, 90, 60} {
+		if history[i].ID != records[i].ID || history[i].UsageMinutes != want {
+			t.Errorf("record %d: got id %d, %d minutes, want id %d, %d minutes", i, history[i].ID, history[i].UsageMinutes, records[i].ID, want)
+		}
+	}
+	if len(current) != 2 || current[0].ID != 5 || current[1].ID != 4 {
+		t.Fatalf("unexpected current sessions: %+v", current)
+	}
+}
+
+func TestStringingHistoryWithoutUsage(t *testing.T) {
+	history, current := stringingHistory(nil, nil)
+	if history == nil || len(history) != 0 || current == nil || len(current) != 0 {
+		t.Fatal("expected empty arrays without stringing records")
+	}
+	history, current = stringingHistory([]model.RacketStringingRecord{{ID: 1}}, nil)
+	if len(history) != 1 || history[0].UsageMinutes != 0 || current == nil || len(current) != 0 {
+		t.Fatal("expected zero usage and an empty chart for an unused stringing")
+	}
+}
 
 func TestCalculateStringHealthFresh(t *testing.T) {
 	loc := mustShanghaiLocation(t)

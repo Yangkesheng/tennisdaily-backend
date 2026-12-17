@@ -158,10 +158,15 @@ type StringingUsageSession struct {
 	DurationMinutes int    `json:"durationMinutes"`
 }
 
+type StringingRecordWithUsage struct {
+	StringingRecordResponse
+	UsageMinutes int `json:"usageMinutes"`
+}
+
 type RacketDetailResponse struct {
-	Racket                 RacketResponse            `json:"racket"`
-	StringingRecords       []StringingRecordResponse `json:"stringingRecords"`
-	StringingUsageSessions []StringingUsageSession   `json:"stringingUsageSessions"`
+	Racket                 RacketResponse             `json:"racket"`
+	StringingRecords       []StringingRecordWithUsage `json:"stringingRecords"`
+	StringingUsageSessions []StringingUsageSession    `json:"stringingUsageSessions"`
 }
 
 type RacketStatsResponse struct {

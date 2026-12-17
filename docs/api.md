@@ -1863,6 +1863,7 @@ Authorization: Bearer <token>
       "horizontalTension": 46,
       "cost": 80,
       "stringDate": "2026-05-10 19:30",
+      "usageMinutes": 360,
       "createdAt": "2026-05-30T12:00:00+08:00",
       "updatedAt": "2026-05-30T12:00:00+08:00"
     }
@@ -1877,8 +1878,9 @@ Authorization: Bearer <token>
 - `usageMinutes = COALESCE(SUM(tennis_sessions.duration_minutes), 0)`。
 - `usageHours = usageMinutes / 60`，当前向下取整。
 - 最近一次穿线按 `string_date DESC, id DESC` 取第一条未删除穿线记录，`string_date` 精确到分钟。
+- `stringingRecords[].usageMinutes` 为每次穿线的累计使用分钟数。只统计当前用户使用该球拍的未删除场次，按开场时间将整场时长计入区间 `[本次穿线时间, 下次穿线时间)`。首穿前的场次只计入球拍总时长。已删除的穿线记录不划分区间。同一时间穿线多次时，只有 ID 最大的一条计时，其余为 `0`。
 - 如果存在最近一次穿线记录，穿线后使用统计按 `tennis_sessions.date >= 最近一次穿线记录的 string_date` 统计，精确到分钟。
-
+- 最新一条的 `usageMinutes` 与 `racket.afterStringingUsageMinutes` 一致。`stringingUsageSessions` 只返回最新一次穿线后的场次。
 - 如果没有穿线记录，`afterStringingUsageCount`、`afterStringingUsageMinutes`、`afterStringingUsageHours` 均为 `0`。
 
 详情新增字段说明：
@@ -1891,6 +1893,7 @@ Authorization: Bearer <token>
 | afterStringingUsageCount | number | 最近一次穿线后累计使用次数 |
 | afterStringingUsageMinutes | number | 最近一次穿线后累计使用分钟数 |
 | afterStringingUsageHours | number | 最近一次穿线后累计使用小时数，当前向下取整 |
+| stringingRecords[].usageMinutes | number | 该次穿线期间的累计打球分钟数，无场次时为 `0` |
 
 ### 20.8 编辑球拍
 

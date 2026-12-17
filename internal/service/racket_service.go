@@ -338,27 +338,38 @@ func (s *RacketService) Detail(userID, id int64) (model.RacketDetailResponse, er
 	if err != nil {
 		return model.RacketDetailResponse{}, err
 	}
-	recordResponses := make([]model.StringingRecordResponse, 0, len(records))
-	for _, record := range records {
-		recordResponses = append(recordResponses, model.NewStringingRecordResponse(record))
-	}
-
-	usage := make([]model.StringingUsageSession, 0)
+	var sessions []model.TennisSession
 	if len(records) > 0 {
-		sessions, err := s.repo.StringingUsageSessions(userID, records[0], 0)
+		sessions, err = s.repo.StringingUsageSessions(userID, records[len(records)-1], 0)
 		if err != nil {
 			return model.RacketDetailResponse{}, err
 		}
-		for _, session := range sessions {
-			usage = append(usage, stringingUsageSession(session))
-		}
 	}
 
+	history, currentSessions := stringingHistory(records, sessions)
 	return model.RacketDetailResponse{
 		Racket:                 responses[0],
-		StringingRecords:       recordResponses,
-		StringingUsageSessions: usage,
+		StringingRecords:       history,
+		StringingUsageSessions: currentSessions,
 	}, nil
+}
+
+// Both lists are newest first (higher ID first on ties). Each session belongs
+// to the most recent stringing at or before its start time.
+func stringingHistory(records []model.RacketStringingRecord, sessions []model.TennisSession) ([]model.StringingRecordWithUsage, []model.StringingUsageSession) {
+	history := make([]model.StringingRecordWithUsage, len(records))
+	current := make([]model.StringingUsageSession, 0)
+	for i, record := range records {
+		history[i].StringingRecordResponse = model.NewStringingRecordResponse(record)
+		for len(sessions) > 0 && !sessions[0].Date.Before(record.StringDate) {
+			history[i].UsageMinutes += sessions[0].DurationMinutes
+			if i == 0 {
+				current = append(current, stringingUsageSession(sessions[0]))
+			}
+			sessions = sessions[1:]
+		}
+	}
+	return history, current
 }
 
 func (s *RacketService) Update(userID, id int64, req model.UpdateRacketRequest) (model.RacketResponse, error) {

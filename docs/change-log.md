@@ -3346,3 +3346,9 @@
 ## 2026-12-14 数据看板日活
 
 更新 analytics_installation 仓储、admin_analytics 模型、仓储、服务和测试。先执行 migrations/032_user_daily_activity.sql（新库已写入 init.sql）。identify 事务内按日期和账号去重，daily 增加 dailyActiveUsers，原业务新增口径不变，无历史回填。gofmt 和 go test ./... 通过。
+
+## 2026-12-17 球拍详情按穿线记录统计使用时长
+
+- `GET /api/rackets/:id` 新增 `stringingRecords[].usageMinutes`。按开场时间将每场计入最近一次有效穿线，保留当前球线的独立场次明细。其他接口和数据库结构不变。
+- 更新球拍响应模型、仓储查询说明、详情服务、服务测试及接口文档。复用一次场次查询，从最早穿线开始按时间倒序汇总，无需历史回填。
+- `gofmt`、`go test ./...` 通过。SQLite 内存库验证了同日换线、同时间记录、软删除、用户和球拍隔离、最新柱图范围。本地 MySQL 未启动，未做 MySQL 联调。
