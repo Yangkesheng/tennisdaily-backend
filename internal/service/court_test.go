@@ -91,15 +91,16 @@ func TestCourtIdentityAndStoredData(t *testing.T) {
 	}
 }
 func TestSettingsResponseRejectsCorruption(t *testing.T) {
-	_, err := settingsResponse([]model.UserSetting{{SettingKey: 2, SettingValue: "A"}, {SettingKey: 2, SettingValue: "B"}})
+	resolver := newTestSessionCategoryResolver(t)
+	_, err := settingsResponse([]model.UserSetting{{SettingKey: 2, SettingValue: "A"}, {SettingKey: 2, SettingValue: "B"}}, resolver)
 	if err == nil {
 		t.Fatal("duplicate settings accepted")
 	}
-	r, err := settingsResponse([]model.UserSetting{{SettingKey: 2, SettingValue: "A"}})
+	r, err := settingsResponse([]model.UserSetting{{SettingKey: 2, SettingValue: "A"}}, resolver)
 	if err != nil || r.DefaultCourtLocation != nil {
 		t.Fatal("historical settings invalid")
 	}
-	_, err = settingsResponse([]model.UserSetting{{SettingKey: 4, SettingValue: `{"address":"x","latitude":0,"longitude":0,"coordinateSystem":"gcj02"}`}})
+	_, err = settingsResponse([]model.UserSetting{{SettingKey: 4, SettingValue: `{"address":"x","latitude":0,"longitude":0,"coordinateSystem":"gcj02"}`}}, resolver)
 	if err == nil {
 		t.Fatal("orphan default location accepted")
 	}

@@ -3352,3 +3352,45 @@
 - `GET /api/rackets/:id` 新增 `stringingRecords[].usageMinutes`。按开场时间将每场计入最近一次有效穿线，保留当前球线的独立场次明细。其他接口和数据库结构不变。
 - 更新球拍响应模型、仓储查询说明、详情服务、服务测试及接口文档。复用一次场次查询，从最早穿线开始按时间倒序汇总，无需历史回填。
 - `gofmt`、`go test ./...` 通过。SQLite 内存库验证了同日换线、同时间记录、软删除、用户和球拍隔离、最新柱图范围。本地 MySQL 未启动，未做 MySQL 联调。
+
+## 2026-12-24 记录偏好新增默认类型与默认花费
+
+### 需求/变更内容
+
+- 记录偏好新增「默认类型」（`defaultCategory` / `defaultSubCategory`）与「默认花费」（`defaultCost`）两项，沿用 `user_settings` 键值模型，键 `5 = 默认类型`、`6 = 默认具体类型`、`7 = 默认花费`。
+- 默认类型要求成对提交：只传其中一个返回 400 `默认类型无效`；`0/0` 表示清空；否则必须是当前 `sessionEnums` 配置中的合法组合。默认花费限制 `0-9999.99` 且最多两位小数，不合法返回 400 `默认花费需在 0-9999.99 元之间，最多两位小数`。
+- 读取时兼容库中失效数据：默认类型组合非法或无法解析按 `0/0` 返回，默认花费损坏或非法按 `0` 返回，避免设置页加载失败。
+
+### 修改文件
+
+- `internal/model/user_setting.go`
+- `internal/service/user_settings_service.go`
+- `internal/service/user_settings_service_test.go`（新增）
+- `internal/handler/user_settings_handler_test.go`（新增）
+- `internal/service/court_test.go`
+- `internal/service/court_integration_test.go`
+- `cmd/api/main.go`
+- `docs/api.md`、`docs/change-log.md`
+
+### 接口变化
+
+- `GET /api/user-settings` 响应新增 `defaultCategory`、`defaultSubCategory`、`defaultCost`，`0` 表示未设置。
+- `PUT /api/user-settings` 新增可选字段 `defaultCategory`、`defaultSubCategory`（成对提交）与 `defaultCost`；未传字段不修改，显式传 `0` 表示清除；新增字段显式传 `null` 视为非法请求。
+
+### 数据库变化
+
+- 无表结构改动；新增 `user_settings` 设置键 `5`、`6`、`7`，值与现有键相同以字符串保存（默认花费如 `80`、`80.5`）。
+
+### 兼容性说明
+
+- 纯新增可选字段与响应字段，旧客户端不传新字段时行为不变；个性签名、默认球场、默认时长读写与校验规则保持不变。
+- 历史数据无需迁移；库中已存在的失效默认类型/花费值读取时降级为未设置。
+
+### 已执行检查命令
+
+- `gofmt -w internal/model/user_setting.go internal/service/user_settings_service.go internal/service/user_settings_service_test.go internal/service/court_test.go internal/service/court_integration_test.go internal/handler/user_settings_handler_test.go cmd/api/main.go`
+- `GOCACHE=/tmp/tennisday-go-cache go test ./...`
+
+### 测试结果
+
+- 通过。新增单测覆盖字段未传/传 0/null 区分、合法与非法类型组合、单边提交、`0/0` 清空、默认花费边界（负数、超上限、三位小数、0、非法值）、库中失效/损坏值读取降级，以及原有签名/默认球场/默认时长校验无回归；handler 测试断言 400 中文提示。未执行需 `COURT_TEST_MYSQL_DSN` 的 MySQL 集成测试。

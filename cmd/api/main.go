@@ -40,7 +40,7 @@ func main() {
 
 	contentSecurityService := service.NewContentSecurityService(cfg)
 	authService := service.NewAuthService(cfg, userRepo, contentSecurityService)
-	userSettingsService := service.NewUserSettingsService(userSettingRepo, userRepo, contentSecurityService)
+	userSettingsService := service.NewUserSettingsService(userSettingRepo, userRepo, contentSecurityService, cfg.SessionCategoryResolver)
 	sessionService := service.NewSessionService(sessionRepo, userRepo, racketRepo, shoeRepo, cfg.SessionCategoryResolver, contentSecurityService)
 	statsService := service.NewStatsService(sessionRepo, racketRepo, shoeRepo, cfg.SessionCategoryResolver)
 	racketService := service.NewRacketService(racketRepo, userRepo, contentSecurityService, cfg.PolyesterStringHealth, cfg.AdminUserIDs)

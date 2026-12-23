@@ -228,7 +228,7 @@ func TestCourtMySQLPersistenceAndRecommendations(t *testing.T) {
 func TestCourtMySQLSettingsAtomicity(t *testing.T) {
 	db := courtTestDB(t)
 	repo := repository.NewUserSettingRepository(db)
-	settings := NewUserSettingsService(repo, repository.NewUserRepository(db), nil)
+	settings := NewUserSettingsService(repo, repository.NewUserRepository(db), nil, newTestSessionCategoryResolver(t))
 	ctx := context.Background()
 	var wg sync.WaitGroup
 	results := make(chan error, 12)

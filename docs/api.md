@@ -1381,7 +1381,7 @@ curl http://localhost:8081/api/stats/records \
 
 ### 16.4 用户设置
 
-用户设置采用键值结构，存储用户可编辑的小字段（个性签名、默认球场、默认时长）。
+用户设置采用键值结构，存储用户可编辑的小字段（个性签名、默认球场、默认时长、默认类型、默认花费）。
 
 #### 16.4.1 GET /api/user-settings
 
@@ -1399,7 +1399,10 @@ Authorization: Bearer <token>
   "signature": "底线抽球爱好者",
   "defaultCourtName": "奥森网球场",
   "defaultCourtLocation": null,
-  "defaultDurationMinutes": 120
+  "defaultDurationMinutes": 120,
+  "defaultCategory": 3,
+  "defaultSubCategory": 1,
+  "defaultCost": 80.5
 }
 ```
 
@@ -1408,6 +1411,11 @@ Authorization: Bearer <token>
 | signature | string | 个性签名，最长 30 字；未设置为空字符串 |
 | defaultCourtName | string | 默认球场，最长 128 字；未设置为空字符串 |
 | defaultDurationMinutes | number | 默认时长（分钟）；`0` 表示未设置（记录页保持默认 120） |
+| defaultCategory | number | 默认类型（一级类型值，如 `1` 日常球局 / `2` 训练 / `3` 比赛）；`0` 表示未设置 |
+| defaultSubCategory | number | 默认具体类型（二级类型值）；`0` 表示未设置 |
+| defaultCost | number | 默认花费（元）；`0` 表示未设置 |
+
+默认类型取自 `/api/session-config` 当前配置。库中 `defaultCategory` / `defaultSubCategory` 缺失、无法解析或不再构成合法组合时，按未设置 `0/0` 返回；`defaultCost` 库中缺失、无法解析或超出范围/小数位时按 `0` 返回，均不会导致接口整体失败。
 
 #### 16.4.2 PUT /api/user-settings
 
@@ -1426,7 +1434,10 @@ Content-Type: application/json
   "signature": "底线抽球爱好者",
   "defaultCourtName": "奥森网球场",
   "defaultCourtLocation": null,
-  "defaultDurationMinutes": 150
+  "defaultDurationMinutes": 150,
+  "defaultCategory": 3,
+  "defaultSubCategory": 1,
+  "defaultCost": 80.5
 }
 ```
 
@@ -1437,6 +1448,15 @@ Content-Type: application/json
 | signature | string | 可选；最长 30 字；空字符串表示清除 |
 | defaultCourtName | string | 可选；最长 128 字；更新场地时与 defaultCourtLocation 成组传入；空字符串表示清除 |
 | defaultDurationMinutes | number | 可选；`0` 表示清除，否则范围 `30-600` |
+| defaultCategory | number | 可选；需与 `defaultSubCategory` 成对提交；`0` 表示清除（须两者同时为 `0`）；否则须为当前 `sessionEnums` 配置中的合法「类型 + 具体类型」组合；不合法返回 400 `默认类型无效` |
+| defaultSubCategory | number | 可选；需与 `defaultCategory` 成对提交，规则同上 |
+| defaultCost | number | 可选；`0` 表示清除，范围 `0-9999.99`，最多两位小数；不合法返回 400 `默认花费需在 0-9999.99 元之间，最多两位小数` |
+
+说明：
+
+- 只传 `defaultCategory` 或 `defaultSubCategory` 其中一个时返回 400 `默认类型无效`；两个都不传时不修改默认类型。
+- 未传的字段不修改；显式传 `0` 表示清除。`defaultCategory` / `defaultSubCategory` / `defaultCost` 显式传 `null` 视为非法请求。
+- 默认类型与默认花费沿用 `user_settings` 键值存储（键 5 / 6 / 7），不新增表结构；默认花费以数字字符串保存（如 `80`、`80.5`），接口返回数值。
 
 响应 data 与 `GET /api/user-settings` 一致。
 

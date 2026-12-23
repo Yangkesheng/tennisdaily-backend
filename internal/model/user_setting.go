@@ -13,6 +13,9 @@ const (
 	UserSettingDefaultCourtName       int16 = 2
 	UserSettingDefaultDurationMinutes int16 = 3
 	UserSettingDefaultCourtLocation   int16 = 4
+	UserSettingDefaultCategory        int16 = 5
+	UserSettingDefaultSubCategory     int16 = 6
+	UserSettingDefaultCost            int16 = 7
 )
 
 type UserSetting struct {
@@ -34,6 +37,9 @@ type UserSettingsResponse struct {
 	Signature              string         `json:"signature"`
 	DefaultCourtName       string         `json:"defaultCourtName"`
 	DefaultDurationMinutes int            `json:"defaultDurationMinutes"`
+	DefaultCategory        int            `json:"defaultCategory"`
+	DefaultSubCategory     int            `json:"defaultSubCategory"`
+	DefaultCost            float64        `json:"defaultCost"`
 }
 
 type UpdateUserSettingsRequest struct {
@@ -41,6 +47,9 @@ type UpdateUserSettingsRequest struct {
 	Signature              *string       `json:"signature"`
 	DefaultCourtName       *string       `json:"defaultCourtName"`
 	DefaultDurationMinutes *int          `json:"defaultDurationMinutes"`
+	DefaultCategory        *int          `json:"defaultCategory"`
+	DefaultSubCategory     *int          `json:"defaultSubCategory"`
+	DefaultCost            *float64      `json:"defaultCost"`
 }
 
 func (r *UpdateUserSettingsRequest) UnmarshalJSON(data []byte) error {
@@ -55,6 +64,15 @@ func (r *UpdateUserSettingsRequest) UnmarshalJSON(data []byte) error {
 	}
 	if _, ok := fields["defaultCourtName"]; ok && value.DefaultCourtName == nil {
 		return errors.New("invalid court name")
+	}
+	if _, ok := fields["defaultCategory"]; ok && value.DefaultCategory == nil {
+		return errors.New("invalid default category")
+	}
+	if _, ok := fields["defaultSubCategory"]; ok && value.DefaultSubCategory == nil {
+		return errors.New("invalid default sub category")
+	}
+	if _, ok := fields["defaultCost"]; ok && value.DefaultCost == nil {
+		return errors.New("invalid default cost")
 	}
 	*r = UpdateUserSettingsRequest(value)
 	return nil
