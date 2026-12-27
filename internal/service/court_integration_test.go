@@ -304,6 +304,85 @@ func TestCourtMySQLSettingsAtomicity(t *testing.T) {
 	}
 }
 
+func TestCourtMySQLSettingsPreferenceCleanup(t *testing.T) {
+	db := courtTestDB(t)
+	repo := repository.NewUserSettingRepository(db)
+	settings := NewUserSettingsService(repo, repository.NewUserRepository(db), nil, newTestSessionCategoryResolver(t))
+	ctx := context.Background()
+
+	legacy := []model.UserSetting{
+		{UserID: 1, SettingKey: model.UserSettingDefaultCategory, SettingValue: "0"},
+		{UserID: 1, SettingKey: model.UserSettingDefaultSubCategory, SettingValue: "0"},
+		{UserID: 1, SettingKey: model.UserSettingDefaultCost, SettingValue: "0"},
+		{UserID: 1, SettingKey: model.UserSettingSignature, SettingValue: "旧签名"},
+	}
+	if err := db.Create(&legacy).Error; err != nil {
+		t.Fatal("seed legacy settings failed")
+	}
+
+	got, err := settings.Get(ctx, 1)
+	if err != nil || got.DefaultCategory != 0 || got.DefaultSubCategory != 0 || got.DefaultCost != 0 || got.Signature != "旧签名" {
+		t.Fatalf("legacy read degraded failed: %#v err=%v", got, err)
+	}
+
+	got, err = settings.Update(ctx, 1, model.UpdateUserSettingsRequest{
+		DefaultCategory:    intPtr(0),
+		DefaultSubCategory: intPtr(0),
+		DefaultCost:        floatPtr(0),
+	})
+	if err != nil || got.DefaultCategory != 0 || got.DefaultSubCategory != 0 || got.DefaultCost != 0 || got.Signature != "旧签名" {
+		t.Fatalf("clear failed: %#v err=%v", got, err)
+	}
+	active, err := repo.ListByUser(ctx, 1)
+	if err != nil || len(active) != 1 || active[0].SettingKey != model.UserSettingSignature || active[0].SettingValue != "旧签名" {
+		t.Fatalf("active rows after clear wrong: %#v err=%v", active, err)
+	}
+	var deleted int64
+	if err := db.Unscoped().Model(&model.UserSetting{}).
+		Where("user_id = ? AND setting_key IN ? AND deleted_at IS NOT NULL", 1, []int16{5, 6, 7}).
+		Count(&deleted).Error; err != nil || deleted != 3 {
+		t.Fatalf("expected 3 soft-deleted legacy rows, got %d err=%v", deleted, err)
+	}
+
+	got, err = settings.Update(ctx, 1, model.UpdateUserSettingsRequest{
+		DefaultCategory:    intPtr(int(model.SessionCategoryMatch)),
+		DefaultSubCategory: intPtr(int(model.SessionSubCategorySingles)),
+		DefaultCost:        floatPtr(80.5),
+	})
+	if err != nil || got.DefaultCategory != 3 || got.DefaultSubCategory != 1 || got.DefaultCost != 80.5 {
+		t.Fatalf("valid update failed: %#v err=%v", got, err)
+	}
+
+	got, err = settings.Update(ctx, 1, model.UpdateUserSettingsRequest{
+		DefaultCategory:    intPtr(int(model.SessionCategoryDaily)),
+		DefaultSubCategory: intPtr(int(model.SessionSubCategoryDoubles)),
+		DefaultCost:        floatPtr(0),
+	})
+	if err != nil || got.DefaultCategory != 0 || got.DefaultSubCategory != 0 || got.DefaultCost != 0 || got.Signature != "旧签名" {
+		t.Fatalf("default normalization failed: %#v err=%v", got, err)
+	}
+	active, err = repo.ListByUser(ctx, 1)
+	if err != nil || len(active) != 1 || active[0].SettingKey != model.UserSettingSignature {
+		t.Fatalf("default combination left active rows: %#v err=%v", active, err)
+	}
+
+	if err := db.Create(&model.UserSetting{UserID: 1, SettingKey: model.UserSettingDefaultCost, SettingValue: "12.345"}).Error; err != nil {
+		t.Fatal("seed legacy invalid cost failed")
+	}
+	got, err = settings.Get(ctx, 1)
+	if err != nil || got.DefaultCost != 0 {
+		t.Fatalf("legacy invalid cost should read 0: %#v err=%v", got, err)
+	}
+	got, err = settings.Update(ctx, 1, model.UpdateUserSettingsRequest{DefaultCost: floatPtr(50)})
+	if err != nil || got.DefaultCost != 50 {
+		t.Fatalf("cost cleanup update failed: %#v err=%v", got, err)
+	}
+	active, err = repo.ListByUser(ctx, 1)
+	if err != nil || len(active) != 2 {
+		t.Fatalf("unexpected active rows after cost cleanup: %#v err=%v", active, err)
+	}
+}
+
 func TestCourtMySQLFreshInitialization(t *testing.T) {
 	db := courtTestDB(t)
 	if err := db.Migrator().DropTable(&model.UserSetting{}, &model.TennisSession{}, &model.User{}); err != nil {

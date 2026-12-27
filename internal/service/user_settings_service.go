@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"tennisdaily-backend/internal/config"
 	"tennisdaily-backend/internal/model"
-	"tennisdaily-backend/internal/repository"
 	"unicode/utf8"
 )
 
@@ -17,16 +16,27 @@ const (
 	minDefaultDurationMinutes = 30
 	maxDefaultDurationMinutes = 600
 	maxDefaultCost            = 9999.99
+	defaultSessionCategory    = model.SessionCategoryDaily
+	defaultSessionSubCategory = model.SessionSubCategoryDoubles
 )
 
+type UserSettingStore interface {
+	ListByUser(ctx context.Context, userID int64) ([]model.UserSetting, error)
+	Apply(ctx context.Context, userID int64, updates []model.UserSetting, deleteKeys []int16, validate func([]model.UserSetting) error) error
+}
+
+type UserLookup interface {
+	FindByID(id int64) (*model.User, error)
+}
+
 type UserSettingsService struct {
-	userSettingRepo         *repository.UserSettingRepository
-	userRepo                *repository.UserRepository
+	userSettingRepo         UserSettingStore
+	userRepo                UserLookup
 	contentSecurity         *ContentSecurityService
 	sessionCategoryResolver *config.SessionCategoryResolver
 }
 
-func NewUserSettingsService(settings *repository.UserSettingRepository, users *repository.UserRepository, security *ContentSecurityService, sessionCategoryResolver *config.SessionCategoryResolver) *UserSettingsService {
+func NewUserSettingsService(settings UserSettingStore, users UserLookup, security *ContentSecurityService, sessionCategoryResolver *config.SessionCategoryResolver) *UserSettingsService {
 	return &UserSettingsService{
 		userSettingRepo:         settings,
 		userRepo:                users,
@@ -44,6 +54,10 @@ func validDefaultCategoryPair(resolver *config.SessionCategoryResolver, category
 	}
 	_, ok := resolver.Option(model.SessionCategory(category), model.SessionSubCategory(subCategory))
 	return ok
+}
+
+func isDefaultCategoryPair(category, subCategory int) bool {
+	return category == int(defaultSessionCategory) && subCategory == int(defaultSessionSubCategory)
 }
 
 func isValidDefaultCost(value float64) bool {
@@ -101,12 +115,13 @@ func settingsResponse(rows []model.UserSetting, resolver *config.SessionCategory
 			subCategoryPresent = true
 		case model.UserSettingDefaultCost:
 			value, err := strconv.ParseFloat(row.SettingValue, 64)
-			if err == nil && isValidDefaultCost(value) {
+			if err == nil && isValidDefaultCost(value) && value != 0 {
 				result.DefaultCost = value
 			}
 		}
 	}
 	if categoryPresent && subCategoryPresent && !categoryInvalid && !subCategoryInvalid &&
+		!isDefaultCategoryPair(defaultCategory, defaultSubCategory) &&
 		validDefaultCategoryPair(resolver, defaultCategory, defaultSubCategory) {
 		result.DefaultCategory = defaultCategory
 		result.DefaultSubCategory = defaultSubCategory
@@ -124,12 +139,13 @@ func (s *UserSettingsService) Get(ctx context.Context, userID int64) (model.User
 	return settingsResponse(rows, s.sessionCategoryResolver)
 }
 
-func (s *UserSettingsService) buildUpdate(req model.UpdateUserSettingsRequest) ([]model.UserSetting, []string, error) {
+func (s *UserSettingsService) buildUpdate(req model.UpdateUserSettingsRequest) ([]model.UserSetting, []int16, []string, error) {
 	updates := make([]model.UserSetting, 0, 7)
+	deleteKeys := make([]int16, 0, 3)
 	texts := make([]string, 0, 3)
 	if req.Signature != nil {
 		if utf8.RuneCountInString(*req.Signature) > maxSignatureLength {
-			return nil, nil, NewInvalidRequestError("个性签名最多 30 字")
+			return nil, nil, nil, NewInvalidRequestError("个性签名最多 30 字")
 		}
 		texts = append(texts, *req.Signature)
 		updates = append(updates, model.UserSetting{SettingKey: model.UserSettingSignature, SettingValue: *req.Signature})
@@ -137,11 +153,11 @@ func (s *UserSettingsService) buildUpdate(req model.UpdateUserSettingsRequest) (
 	if req.DefaultCourtName != nil || req.DefaultCourtLocation.Present {
 		court, err := normalizeCourt(req.DefaultCourtName, req.DefaultCourtLocation)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		value, err := json.Marshal(court.CourtLocation)
 		if err != nil {
-			return nil, nil, errors.New("invalid default location serialization")
+			return nil, nil, nil, errors.New("invalid default location serialization")
 		}
 		updates = append(updates, model.UserSetting{SettingKey: model.UserSettingDefaultCourtName, SettingValue: court.CourtName}, model.UserSetting{SettingKey: model.UserSettingDefaultCourtLocation, SettingValue: string(value)})
 		texts = append(texts, court.CourtName, courtAddress(court))
@@ -149,43 +165,54 @@ func (s *UserSettingsService) buildUpdate(req model.UpdateUserSettingsRequest) (
 	if req.DefaultDurationMinutes != nil {
 		n := *req.DefaultDurationMinutes
 		if n != 0 && (n < minDefaultDurationMinutes || n > maxDefaultDurationMinutes) {
-			return nil, nil, NewInvalidRequestError("默认时长需在 30-600 分钟之间")
+			return nil, nil, nil, NewInvalidRequestError("默认时长需在 30-600 分钟之间")
 		}
 		updates = append(updates, model.UserSetting{SettingKey: model.UserSettingDefaultDurationMinutes, SettingValue: strconv.Itoa(n)})
 	}
 	if (req.DefaultCategory == nil) != (req.DefaultSubCategory == nil) {
-		return nil, nil, NewInvalidRequestError("默认类型无效")
+		return nil, nil, nil, NewInvalidRequestError("默认类型无效")
 	}
 	if req.DefaultCategory != nil && req.DefaultSubCategory != nil {
 		category, subCategory := *req.DefaultCategory, *req.DefaultSubCategory
 		if category != 0 || subCategory != 0 {
 			if !validDefaultCategoryPair(s.sessionCategoryResolver, category, subCategory) {
-				return nil, nil, NewInvalidRequestError("默认类型无效")
+				return nil, nil, nil, NewInvalidRequestError("默认类型无效")
 			}
 		}
-		updates = append(updates,
-			model.UserSetting{SettingKey: model.UserSettingDefaultCategory, SettingValue: strconv.Itoa(category)},
-			model.UserSetting{SettingKey: model.UserSettingDefaultSubCategory, SettingValue: strconv.Itoa(subCategory)},
-		)
+		// Clean up legacy keys on every default-type update; clearing or the default
+		// combination leaves them deleted, while other valid combinations are written below.
+		deleteKeys = append(deleteKeys, model.UserSettingDefaultCategory, model.UserSettingDefaultSubCategory)
+		if category != 0 || subCategory != 0 {
+			if !isDefaultCategoryPair(category, subCategory) {
+				updates = append(updates,
+					model.UserSetting{SettingKey: model.UserSettingDefaultCategory, SettingValue: strconv.Itoa(category)},
+					model.UserSetting{SettingKey: model.UserSettingDefaultSubCategory, SettingValue: strconv.Itoa(subCategory)},
+				)
+			}
+		}
 	}
 	if req.DefaultCost != nil {
 		cost := *req.DefaultCost
 		if !isValidDefaultCost(cost) {
-			return nil, nil, NewInvalidRequestError("默认花费需在 0-9999.99 元之间，最多两位小数")
+			return nil, nil, nil, NewInvalidRequestError("默认花费需在 0-9999.99 元之间，最多两位小数")
 		}
 		cost = math.Round(cost*100) / 100
-		// Normalize -0 so the stored value stays "0".
+		// Normalize -0 and treat 0 as unset: delete the key instead of writing "0".
 		if cost == 0 {
 			cost = 0
 		}
-		updates = append(updates, model.UserSetting{SettingKey: model.UserSettingDefaultCost, SettingValue: strconv.FormatFloat(cost, 'f', -1, 64)})
+		// Always delete first to clean up legacy meaningless rows such as "0".
+		deleteKeys = append(deleteKeys, model.UserSettingDefaultCost)
+		if cost != 0 {
+			updates = append(updates, model.UserSetting{SettingKey: model.UserSettingDefaultCost, SettingValue: strconv.FormatFloat(cost, 'f', -1, 64)})
+		}
 	}
-	return updates, texts, nil
+	return updates, deleteKeys, texts, nil
 }
 
 func (s *UserSettingsService) Update(ctx context.Context, userID int64, req model.UpdateUserSettingsRequest) (model.UserSettingsResponse, error) {
 	var result model.UserSettingsResponse
-	updates, texts, err := s.buildUpdate(req)
+	updates, deleteKeys, texts, err := s.buildUpdate(req)
 	if err != nil {
 		return result, err
 	}
@@ -199,7 +226,7 @@ func (s *UserSettingsService) Update(ctx context.Context, userID int64, req mode
 	if err := s.contentSecurity.CheckTexts(user.OpenID, texts...); err != nil {
 		return result, err
 	}
-	err = s.userSettingRepo.Apply(ctx, userID, updates, func(rows []model.UserSetting) error {
+	err = s.userSettingRepo.Apply(ctx, userID, updates, deleteKeys, func(rows []model.UserSetting) error {
 		var parseErr error
 		result, parseErr = settingsResponse(rows, s.sessionCategoryResolver)
 		return parseErr

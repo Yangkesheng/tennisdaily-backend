@@ -3394,3 +3394,49 @@
 ### 测试结果
 
 - 通过。新增单测覆盖字段未传/传 0/null 区分、合法与非法类型组合、单边提交、`0/0` 清空、默认花费边界（负数、超上限、三位小数、0、非法值）、库中失效/损坏值读取降级，以及原有签名/默认球场/默认时长校验无回归；handler 测试断言 400 中文提示。未执行需 `COURT_TEST_MYSQL_DSN` 的 MySQL 集成测试。
+
+## 2026-12-24 记录偏好 v1.1 调整：未设置/默认值不落库
+
+### 需求/变更内容
+
+- 按 PRD v1.1 调整记录偏好「默认类型 / 默认花费」：取消「未设置」语义的落库行，清空或回到默认值时删除对应设置键，不再写入 `"0"` 等无意义数据。
+- `PUT /api/user-settings` 中默认类型 `0/0` 或默认组合（日常球局 `1` · 双打 `2`）归一为删除键 5/6；其他合法组合 upsert 键 5/6；只传一个或非法组合仍返回 400 `默认类型无效`。`defaultCost` 为 `0` 时删除键 7；`> 0` 合法值写入数字字符串，范围与两位小数校验及错误文案不变。
+- 请求包含默认类型字段时先删除键 5/6，包含 `defaultCost` 时先删除键 7，再按需写入新值，顺带清理旧数据中的 `"0"`、失效组合等无意义行；未传字段（默认球场、默认时长、签名等）不受影响。
+- `GET /api/user-settings` 对缺失键返回 `0`；库中值为 `"0"`、默认组合、失效/损坏组合均降级为 `0/0`，花费解析失败、越界、小数位非法或为 `0` 时降级为 `0`，不导致接口整体失败。
+- 仓储 `Apply` 新增 `deleteKeys` 参数，在同一事务内先软删除指定键（沿用 `user_settings.deleted_at`），并从传给 `validate` 的 `rows` 快照中剔除对应键；保留 `FOR UPDATE` 串行化与重复键检测。
+
+### 修改文件
+
+- `internal/repository/user_setting_repository.go`
+- `internal/service/user_settings_service.go`
+- `internal/service/user_settings_service_test.go`
+- `internal/service/court_integration_test.go`
+- `internal/handler/user_settings_handler_test.go`
+- `docs/api.md`、`docs/change-log.md`
+- `../docs/record-preferences-prd.md`（同步 PRD v1.1）
+
+### 接口变化
+
+- `GET /api/user-settings` 返回字段不变；补充兼容语义：缺失、`"0"`、默认组合、失效组合与非法花费统一按 `0` 返回。
+- `PUT /api/user-settings` 请求/响应字段不变；`defaultCategory`/`defaultSubCategory` 的 `0/0` 或默认组合、以及 `defaultCost=0` 改为删除对应键而不写库；下次更新对应偏好时先清理旧的无意义行。
+- 响应错误文案与校验边界保持不变：默认类型 `默认类型无效`，默认花费 `默认花费需在 0-9999.99 元之间，最多两位小数`。
+
+### 数据库变化
+
+- 无表结构改动；仍使用 `user_settings` 键 `5`/`6`/`7`，清空/默认值通过软删除 `deleted_at` 生效。
+- 历史数据无需迁移；旧 `"0"`、失效组合、损坏花费行读取时降级，并在下次更新对应偏好时被软删除清理。
+
+### 兼容性说明
+
+- 保持现有接口字段、错误文案与校验规则不变；旧客户端不传新字段时不修改默认类型/花费，也不触发清理。
+- 默认球场、默认时长、个性签名原有读写与校验逻辑保持不变；默认时长 `0` 仍按原行为保存。
+- 服务构造器改用 `UserSettingStore` / `UserLookup` 接口以支持测试注入 fake 仓储；`cmd/api/main.go` 调用方式不变该次无需修改。
+
+### 已执行检查命令
+
+- `gofmt -w internal/repository/user_setting_repository.go internal/service/user_settings_service.go internal/service/user_settings_service_test.go internal/service/court_integration_test.go internal/handler/user_settings_handler_test.go`
+- `GOCACHE=/tmp/tennisday-go-cache go test ./...`
+
+### 测试结果
+
+- 通过。服务层 fake 仓储测试覆盖清空/默认组合不写库、旧行清理、仅更新单项保留其他偏好、花费边界与成对校验；handler 测试覆盖 GET 历史脏数据降级与 PUT 清空/默认组合/合法写入；新增 `COURT_TEST_MYSQL_DSN` 门控的 MySQL 集成测试验证仓储软删除与快照剔除。默认不运行需外部 MySQL 的集成测试。

@@ -1415,7 +1415,7 @@ Authorization: Bearer <token>
 | defaultSubCategory | number | 默认具体类型（二级类型值）；`0` 表示未设置 |
 | defaultCost | number | 默认花费（元）；`0` 表示未设置 |
 
-默认类型取自 `/api/session-config` 当前配置。库中 `defaultCategory` / `defaultSubCategory` 缺失、无法解析或不再构成合法组合时，按未设置 `0/0` 返回；`defaultCost` 库中缺失、无法解析或超出范围/小数位时按 `0` 返回，均不会导致接口整体失败。
+接口返回中 `0` 统一表示未设置。默认类型取自 `/api/session-config` 当前配置：库中键 5/6 缺失、值为 `"0"`、无法解析、不再构成合法组合，或等于默认组合（日常球局 `1` · 双打 `2`）时，均按未设置 `0/0` 返回；`defaultCost` 库中键 7 缺失、值为 `"0"`/`0`、无法解析、超出范围或小数位非法时按 `0` 返回。读取兼容不会导致设置页整体失败。
 
 #### 16.4.2 PUT /api/user-settings
 
@@ -1448,14 +1448,16 @@ Content-Type: application/json
 | signature | string | 可选；最长 30 字；空字符串表示清除 |
 | defaultCourtName | string | 可选；最长 128 字；更新场地时与 defaultCourtLocation 成组传入；空字符串表示清除 |
 | defaultDurationMinutes | number | 可选；`0` 表示清除，否则范围 `30-600` |
-| defaultCategory | number | 可选；需与 `defaultSubCategory` 成对提交；`0` 表示清除（须两者同时为 `0`）；否则须为当前 `sessionEnums` 配置中的合法「类型 + 具体类型」组合；不合法返回 400 `默认类型无效` |
+| defaultCategory | number | 可选；需与 `defaultSubCategory` 成对提交；`0/0` 或默认组合（日常球局 `1` · 双打 `2`）表示清空/回到默认，删除键 5/6；其他合法组合写入键 5/6；只传一个或非法组合返回 400 `默认类型无效` |
 | defaultSubCategory | number | 可选；需与 `defaultCategory` 成对提交，规则同上 |
-| defaultCost | number | 可选；`0` 表示清除，范围 `0-9999.99`，最多两位小数；不合法返回 400 `默认花费需在 0-9999.99 元之间，最多两位小数` |
+| defaultCost | number | 可选；`0` 表示清空/回到默认，删除键 7；`> 0` 写入数字字符串，范围 `0-9999.99`，最多两位小数；不合法返回 400 `默认花费需在 0-9999.99 元之间，最多两位小数` |
 
 说明：
 
 - 只传 `defaultCategory` 或 `defaultSubCategory` 其中一个时返回 400 `默认类型无效`；两个都不传时不修改默认类型。
 - 未传的字段不修改；显式传 `0` 表示清除。`defaultCategory` / `defaultSubCategory` / `defaultCost` 显式传 `null` 视为非法请求。
+- 清空或回到默认值时不写入 `"0"` 行：默认类型的 `0/0` 与默认组合（日常球局 · 双打）均删除键 5/6，默认花费 `0` 删除键 7（沿用 `user_settings.deleted_at` 软删除，普通查询不再返回）。
+- 请求包含默认类型字段时，后端先删除键 5/6，再按需写入合法组合；请求包含 `defaultCost` 时先删除键 7，再按需写入 `> 0` 的金额，借此顺带清理旧数据中的 `"0"`、失效组合等无意义行。未传的字段（如默认球场、默认时长、签名）不受清理影响。
 - 默认类型与默认花费沿用 `user_settings` 键值存储（键 5 / 6 / 7），不新增表结构；默认花费以数字字符串保存（如 `80`、`80.5`），接口返回数值。
 
 响应 data 与 `GET /api/user-settings` 一致。
