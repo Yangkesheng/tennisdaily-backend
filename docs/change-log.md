@@ -3440,3 +3440,92 @@
 ### 测试结果
 
 - 通过。服务层 fake 仓储测试覆盖清空/默认组合不写库、旧行清理、仅更新单项保留其他偏好、花费边界与成对校验；handler 测试覆盖 GET 历史脏数据降级与 PUT 清空/默认组合/合法写入；新增 `COURT_TEST_MYSQL_DSN` 门控的 MySQL 集成测试验证仓储软删除与快照剔除。默认不运行需外部 MySQL 的集成测试。
+
+## 2026-12-28 手机号登录补齐历史微信老账号合并
+
+### 需求/变更内容
+
+- `FindOrCreateByPhoneAndWechat` 在同一数据库事务内同时按当前 `WechatAppID` 与历史 `legacy` appid 的 `user_wechat_identities` 以及 `users.openid` 回查老账号：命中老账号时直接绑定手机号并复用原账号、昵称、头像与全部历史数据，`isNewUser=false`。
+- 仅命中历史 `legacy` 身份且当前 appid 槽位为空时，将 legacy 身份平滑规范为当前 appid；当前槽位被软删除记录占用时恢复该记录；当前 appid 身份已存在时保持幂等。
+- 同一 openid 命中多个不同账号（legacy + 当前 appid 双账号），或 openid 账号与手机号所属账号不同时，返回明确账号冲突（HTTP 409、code=40901），不写入数据、不覆盖任一账号资料、不迁移/删除历史数据。
+- 仅按手机号命中其他 openid 的已有账号时，复用该账号并追加当前微信身份，不覆盖其原 `openid`、昵称等资料。
+- 并发重复登录时识别 MySQL 唯一键冲突（1062）及锁冲突/死锁（1205/1213），事务重试后幂等收敛到同一账号，不因唯一键冲突报错。
+- `FindOrCreateByOpenID` 继续使用 `legacy` appid 兼容旧版 `wechat-login`；合并后旧接口仍可回退 `users.openid` 命中同一老账号。
+
+### 修改文件
+
+- `internal/repository/user_repository.go`
+- `internal/repository/user_phone_login.go`（新增）
+- `internal/repository/user_phone_login_test.go`（新增，纯决策单测）
+- `internal/repository/user_phone_login_integration_test.go`（新增，MySQL 集成测试）
+- `internal/service/auth_service.go`、`internal/service/errors.go`
+- `internal/service/auth_service_test.go`（新增，MySQL 集成测试）
+- `internal/handler/auth_handler.go`、`internal/handler/auth_handler_test.go`（新增）
+- `internal/response/response.go`
+- `go.mod`（`go-sql-driver/mysql` 改为直接依赖）
+- `docs/api.md`、`docs/auth_api.md`、`docs/change-log.md`
+
+### 接口变化
+
+- `POST /api/auth/phone-login` 行为增强：命中历史老账号时复用老账号且 `isNewUser=false`；无法安全自动合并时新增 HTTP 409、code=40901、message=`账号绑定存在冲突，请联系管理员处理`。
+- 请求/响应字段不变；`POST /api/auth/wechat-login` 及既有 JWT 鉴权逻辑保持不变。
+
+### 数据库变化
+
+- 无表结构变更，依赖既有 `users.uk_users_openid`、`users.idx_users_phone`、`user_wechat_identities.idx_user_wechat_appid_openid` 唯一索引。
+- 无需历史数据迁移；合并只更新老账号的手机号/缺失 openid、微信身份的 appid/unionid/user_id，不移动各业务表 `user_id` 数据。
+
+### 兼容性说明
+
+- 旧版 `wechat-login` 仍直接可用；合并后 legacy 身份规范为当前 appid 时，旧接口会通过 `users.openid` 回退并重建 legacy 身份，指向同一账号。
+- 双账号与 openid/手机号分属两个账号的场景选择安全兜底（明确冲突报错），不静默选择或合并，避免数据覆盖与串号；若产品后续确定双账号以哪条为准，可在现有冲突分支扩展合并策略。
+
+### 已执行检查命令
+
+- `gofmt -w internal/repository/user_repository.go internal/repository/user_phone_login.go internal/repository/user_phone_login_test.go internal/repository/user_phone_login_integration_test.go internal/service/auth_service.go internal/service/errors.go internal/service/auth_service_test.go internal/handler/auth_handler.go internal/handler/auth_handler_test.go internal/response/response.go`
+- `go mod tidy`
+- `go build ./...`
+- `go test ./...`
+- `COURT_TEST_MYSQL_DSN='root:root@tcp(127.0.0.1:3306)/' go test ./... -count=1`
+
+### 测试结果
+
+- `go build ./...` 通过；默认 `go test ./...` 通过（MySQL 集成测试无 DSN 时跳过，纯决策单测与 handler 测试始终运行）。
+- 使用本地隔离 MySQL 数据库设置 `COURT_TEST_MYSQL_DSN` 后 `go test ./... -count=1` 全部通过，覆盖：legacy 老用户首次手机号登录合并并保留昵称/历史记录、重复登录幂等、新用户注册、手机号被其他 openid 账号占用时复用、openid 账号与手机号账号冲突、双账号冲突、并发新建与并发合并登录。
+- 未执行线上/预发数据库真机登录联调与数据修复；非本地 MySQL 环境默认不运行集成测试。
+
+## 2026-12-30 个人主体小程序切回微信一键登录并补齐 wechat-login 兼容性
+
+### 需求/变更内容
+
+- 核查并完善 `POST /api/auth/wechat-login`：`AuthHandler.WechatLogin` 改为统一调用 `handleAuthError`，修复微信登录凭证失效（`ErrWechatLoginCode`）与微信服务不可用（`ErrWechatService`）此前误返回 500 `internal error` 的问题，参数绑定失败也改为返回友好文案 `登录参数不完整`。
+- `AuthService.WechatLogin` 改为复用 `code2WechatIdentity`（保留 `unionid`）并调用 `UserRepository.FindOrCreateByWechat`，在事务内按当前 `WechatAppID` + 历史 `legacy` appid 的 `user_wechat_identities` 以及 `users.openid` 查找或创建用户（新建用户继续 `Omit("Phone")` 保持 `users.phone` 为 `NULL`，并具备唯一键冲突重试），兼容历史老号与未来手机号绑定账号。
+- 完整保留 `users.phone`、`POST /api/auth/phone-login` 及 `FindOrCreateByPhoneAndWechat` 逻辑供后续扩展。
+
+### 修改文件
+
+- `internal/handler/auth_handler.go`、`internal/handler/auth_handler_test.go`
+- `internal/repository/user_repository.go`
+- `internal/service/auth_service.go`、`internal/service/auth_service_test.go`
+- `docs/auth_api.md`、`docs/change-log.md`
+
+### 接口变化
+
+- `POST /api/auth/wechat-login` 请求/成功响应字段保持不变（`{ token, userId, openid }`）；失败错误码统一映射为 400（参数不完整 / 微信登录凭证无效，请重试）、409（账号绑定存在冲突）、502（微信服务暂时不可用，请稍后重试）。
+
+### 数据库变化
+
+- 无表结构变更。
+
+### 兼容性说明
+
+- 保留 `FindOrCreateByOpenID` 委托调用 `FindOrCreateByWechat(LegacyWechatAppID, openid, "")`，完全兼容既有测试与调用方；`POST /api/auth/phone-login` 保持不变。
+
+### 已执行检查命令
+
+- `gofmt -w internal/handler/auth_handler.go internal/handler/auth_handler_test.go internal/repository/user_repository.go internal/service/auth_service.go internal/service/auth_service_test.go`
+- `go test ./... -count=1`
+
+### 测试结果
+
+- `go test ./... -count=1` 全部通过（含新增 `TestWechatLoginRejectsMissingCodeWithFriendlyMessage`、`TestHandleAuthErrorWechatLoginErrors`、`TestAuthServiceWechatLoginRejectsEmptyCode` 及 `COURT_TEST_MYSQL_DSN` 门控集成测试 `TestAuthServiceWechatLoginCreatesAndReusesAccountWithConfiguredAppID`）。

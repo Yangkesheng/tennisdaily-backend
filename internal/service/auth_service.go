@@ -3,9 +3,11 @@ package service
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"tennisdaily-backend/internal/config"
@@ -69,17 +71,25 @@ func NewAuthService(cfg config.Config, userRepo *repository.UserRepository, cont
 }
 
 func (s *AuthService) WechatLogin(code string) (model.LoginResponse, error) {
+	code = strings.TrimSpace(code)
 	if code == "" {
 		return model.LoginResponse{}, ErrInvalidRequest
 	}
 
-	openid, err := s.code2OpenID(code)
+	identity, err := s.code2WechatIdentity(code)
 	if err != nil {
 		return model.LoginResponse{}, err
 	}
 
-	user, err := s.userRepo.FindOrCreateByOpenID(openid)
+	appID := strings.TrimSpace(s.cfg.WechatAppID)
+	if appID == "" {
+		appID = repository.LegacyWechatAppID
+	}
+	user, err := s.userRepo.FindOrCreateByWechat(appID, identity.OpenID, identity.UnionID)
 	if err != nil {
+		if errors.Is(err, repository.ErrAccountConflict) {
+			return model.LoginResponse{}, ErrAccountConflict
+		}
 		return model.LoginResponse{}, err
 	}
 
@@ -88,10 +98,15 @@ func (s *AuthService) WechatLogin(code string) (model.LoginResponse, error) {
 		return model.LoginResponse{}, err
 	}
 
+	openID := user.OpenID
+	if openID == "" {
+		openID = identity.OpenID
+	}
+
 	return model.LoginResponse{
 		Token:  token,
 		UserID: user.ID,
-		OpenID: user.OpenID,
+		OpenID: openID,
 	}, nil
 }
 
@@ -115,6 +130,9 @@ func (s *AuthService) PhoneLogin(req model.PhoneLoginRequest) (model.PhoneLoginR
 	}
 	user, isNewUser, err := s.userRepo.FindOrCreateByPhoneAndWechat(phone, appID, identity.OpenID, identity.UnionID)
 	if err != nil {
+		if errors.Is(err, repository.ErrAccountConflict) {
+			return model.PhoneLoginResponse{}, ErrAccountConflict
+		}
 		return model.PhoneLoginResponse{}, err
 	}
 	token, err := s.GenerateToken(user.ID)
@@ -240,14 +258,6 @@ func (s *AuthService) code2WechatIdentity(code string) (wechatIdentity, error) {
 		return wechatIdentity{}, ErrWechatLoginCode
 	}
 	return wechatIdentity{OpenID: result.OpenID, UnionID: result.UnionID}, nil
-}
-
-func (s *AuthService) code2OpenID(code string) (string, error) {
-	identity, err := s.code2WechatIdentity(code)
-	if err != nil {
-		return "", err
-	}
-	return identity.OpenID, nil
 }
 
 func (s *AuthService) phoneCode2Phone(code string) (string, error) {

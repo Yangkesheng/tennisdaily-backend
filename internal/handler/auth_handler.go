@@ -25,18 +25,13 @@ func (h *AuthHandler) WechatLogin(c *gin.Context) {
 
 	var req model.LoginRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.Error(c, 400, response.CodeInvalidRequest, "invalid request")
+		response.Error(c, 400, response.CodeInvalidRequest, "登录参数不完整")
 		return
 	}
 
 	loginResp, err := h.authService.WechatLogin(req.Code)
 	if err != nil {
-		if errors.Is(err, service.ErrInvalidRequest) {
-			response.Error(c, 400, response.CodeInvalidRequest, "invalid request")
-			return
-		}
-		logger.Error("POST /api/auth/wechat-login internal error: %v", err)
-		response.Error(c, 500, response.CodeInternalError, "internal error")
+		handleAuthError(c, err)
 		return
 	}
 
@@ -134,6 +129,10 @@ func handleAuthError(c *gin.Context, err error) {
 	}
 	if errors.Is(err, service.ErrNotFound) {
 		response.Error(c, 404, response.CodeNotFound, "not found")
+		return
+	}
+	if errors.Is(err, service.ErrAccountConflict) {
+		response.Error(c, 409, response.CodeConflict, "账号绑定存在冲突，请联系管理员处理")
 		return
 	}
 	logger.Error("auth internal error path=%s error=%v", c.FullPath(), err)

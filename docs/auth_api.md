@@ -173,7 +173,7 @@ Content-Type: application/json
 |---|---|---|
 | token | string | 后端签发的 JWT |
 | user | object | 当前登录用户 |
-| isNewUser | boolean | 是否为新创建用户 |
+| isNewUser | boolean | 是否为新创建用户；命中历史微信老账号并合并手机号时为 `false` |
 
 user 字段说明：
 
@@ -401,11 +401,17 @@ curl http://localhost:8081/api/auth/profile \
 
 ---
 
-## 8. 旧版微信静默登录
+## 8. 微信一键登录
 
 ### 8.1 POST /api/auth/wechat-login
 
-该接口为旧版兼容接口。新登录页建议使用 `/api/auth/phone-login`。
+用于个人主体小程序标准微信登录（`wx.login` 换取 `openid` 并签发 JWT）；`/api/auth/phone-login` 同步保留供后续手机号绑定扩展使用。
+
+后端处理规则：
+
+- 同时按当前 `WechatAppID` 与历史 `legacy` appid 的 `user_wechat_identities` 以及 `users.openid` 查找已有账号；命中老账号时复用原账号并平滑规范身份记录。
+- 新建用户时保持 `users.phone` 为 `NULL`，不影响唯一索引 `idx_users_phone` 与后续手机号绑定。
+- 错误响应与 `/api/auth/phone-login` 统一：`code` 无效返回 HTTP 400（`微信登录凭证无效，请重试`），微信服务异常返回 HTTP 502（`微信服务暂时不可用，请稍后重试`）。
 
 #### 请求
 
@@ -476,15 +482,15 @@ Content-Type: application/json
 
 后端采用以下逻辑：
 
-1. 根据 `appid + openid` 查找微信身份绑定。
-   - 找到：获取 user，更新/绑定手机号，返回 token。
-2. 根据手机号查找 user。
-   - 找到：绑定当前 `appid + openid` 到该 user，返回 token。
-3. 都没找到：
-   - 创建新 user。
-   - 保存手机号。
-   - 创建微信身份绑定。
-   - 返回 token。
+1. 按 openid 查找已有微信号：
+   - 同时匹配当前 `WechatAppID` 与历史 `legacy` appid 的 `user_wechat_identities` 记录，以及 `users.openid`。
+   - 只命中一个已有账号（包括历史 legacy 老账号）时：在数据库事务内把手机号绑定到该老账号，复用原用户 ID、昵称、头像及全部历史数据；并把 legacy 身份平滑规范为当前 appid。返回 `isNewUser=false`。
+   - 同一 openid 命中多个不同账号（双账号）时：返回 HTTP 409、code=40901，不自动合并、不覆盖任何账号数据。
+2. 未按 openid 命中账号，按手机号查找 user：
+   - 找到：复用该手机号账号，追加当前 `appid + openid` 身份；不覆盖其已有 `openid`、昵称等资料，返回 `isNewUser=false`。
+   - 没找到：创建新 user，保存手机号与 openid，创建微信身份绑定，返回 `isNewUser=true`。
+3. 同时命中 openid 账号和另一个不同手机号账号时：返回 HTTP 409、code=40901，不写入任何数据，需人工处理。
+4. 已绑定用户重复或并发登录：事务内幂等返回同一账号；并发产生的唯一键冲突会重试并收敛到同一账号，不返回错误。
 
 ---
 
@@ -497,6 +503,7 @@ Content-Type: application/json
 | phoneCode 无效 | 400 | 40001 | 手机号授权已失效，请重试 |
 | 微信服务异常 | 502 | 50001 | 微信服务暂时不可用，请稍后重试 |
 | token 无效 | 401 | 40101 | unauthorized |
+| 账号绑定冲突（双账号/手机号属于其他账号） | 409 | 40901 | 账号绑定存在冲突，请联系管理员处理 |
 
 ---
 

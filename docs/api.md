@@ -128,6 +128,7 @@ Authorization: Bearer <token>
 | 401 | 40101 | unauthorized | 未登录或 token 无效 |
 | 403 | 40301 | forbidden | 无权限 |
 | 404 | 40401 | not found | 资源不存在 |
+| 409 | 40901 | account conflict | 账号绑定存在冲突，请联系管理员处理 |
 | 500 | 50001 | internal error | 服务内部错误 |
 
 ---
@@ -536,6 +537,17 @@ curl -X POST http://localhost:8081/api/auth/wechat-login \
   -H 'Content-Type: application/json' \
   -d '{"code":"test_code"}'
 ```
+
+### 8.2 POST /api/auth/phone-login
+
+手机号快捷登录，使用微信 `loginCode` 换取 openid、`phoneCode` 换取手机号。详细请求/响应字段见 `docs/auth_api.md`。
+
+账号查找与合并规则：
+
+- 同时按当前 `WechatAppID` 与历史 `legacy` appid 的微信身份，以及 `users.openid` 查找已有账号；命中老账号时在事务内绑定手机号并复用老账号（保留昵称、头像及全部历史数据），`isNewUser=false`。
+- 仅按手机号命中其他微信 openid 的已有账号时，复用该手机号账号并追加当前微信身份，不覆盖其原 `openid`、昵称等资料。
+- 同一 openid 命中多个账号，或 openid 账号与手机号所属账号不是同一账号时，返回 HTTP 409、code=40901，不写入任何数据。
+- 并发重复登录通过事务与唯一键冲突重试收敛到同一账号，不因唯一键冲突报错。
 
 ---
 

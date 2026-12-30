@@ -15,6 +15,7 @@ var (
 	ErrWechatPhoneCode  = errors.New("wechat phone code invalid")
 	ErrWechatService    = errors.New("wechat service unavailable")
 	ErrSensitiveContent = errors.New("sensitive content")
+	ErrAccountConflict  = errors.New("account conflict")
 )
 
 func NewInvalidRequestError(message string) error {
